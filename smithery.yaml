@@ -1,0 +1,17 @@
+# Smithery configuration (https://smithery.ai/docs)
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    required:
+      - differinoApiKey
+    properties:
+      differinoApiKey:
+        type: string
+        description: Differino API key (generate at differino.com Settings > API Key, format dfn_...)
+  commandFunction: |-
+    (config) => ({
+      command: 'npx',
+      args: ['-y', 'differino-mcp'],
+      env: { DIFFERINO_API_KEY: config.differinoApiKey }
+    })
