@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.sweetcucumbersalad/differino-mcp",
+  "description": "Compare PDF, DOCX, and TXT documents from any AI agent: diff, change summary, and PDF export.",
+  "websiteUrl": "https://www.differino.com/mcp",
+  "version": "0.5.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "differino-mcp",
+      "version": "0.5.1",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "description": "Differino API key (generate at differino.com Settings > API Key, format dfn_...)",
+          "isRequired": true,
+          "format": "string",
+          "isSecret": true,
+          "name": "DIFFERINO_API_KEY"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "name": "differino-mcp",
+  "version": "0.5.1",
+  "description": "MCP server for Differino: compare PDF, DOCX, and TXT documents from any AI agent",
+  "packageManager": "pnpm@9.0.0",
+  "main": "dist/index.js",
+  "bin": {
+    "differino-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.0",
+    "@types/node": "^20.0.0"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "mcpName": "io.github.sweetcucumbersalad/differino-mcp",
+  "license": "MIT",
+  "homepage": "https://www.differino.com/mcp",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "document-comparison",
+    "diff",
+    "pdf",
+    "docx",
+    "differino"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sweetcucumbersalad/differino-mcp.git"
+  }
+}
