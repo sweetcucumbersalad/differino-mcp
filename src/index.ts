@@ -16,6 +16,21 @@ import * as path from 'path';
 const API_KEY = process.env.DIFFERINO_API_KEY || '';
 const BASE_URL = process.env.DIFFERINO_URL || 'https://www.differino.com';
 
+// The version announced to MCP clients is the one in package.json, so a
+// release only has to bump one place. The literal is a fallback for unusual
+// installs where the file is not next to dist/.
+const FALLBACK_VERSION = '0.6.0';
+function readPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    if (typeof pkg?.version === 'string' && pkg.version) return pkg.version;
+  } catch {
+    // fall through
+  }
+  return FALLBACK_VERSION;
+}
+const SERVER_VERSION = readPackageVersion();
+
 const REQUEST_TIMEOUT_MS = 300_000; // 5 minutes: compare can wait on extraction + diff
 const EXPORT_POLL_INTERVAL_MS = 2_000;
 const EXPORT_POLL_TIMEOUT_MS = 180_000; // 3 minutes
@@ -41,10 +56,10 @@ function isTimeoutError(err: unknown): boolean {
   );
 }
 
-async function apiCall(
+async function apiRequest(
   endpoint: string,
   options: RequestInit = {},
-): Promise<any> {
+): Promise<{ res: Response; text: string }> {
   const url = `${BASE_URL}${endpoint}`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${API_KEY}`,
@@ -68,28 +83,49 @@ async function apiCall(
     throw err;
   }
 
-  const text = await res.text();
-  let json: any;
+  return { res, text: await res.text() };
+}
+
+function parseJsonBody(endpoint: string, res: Response, text: string): any {
   try {
-    json = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     throw new Error(`Non-JSON response from ${endpoint} (HTTP ${res.status}): ${text.slice(0, 200)}`);
   }
+}
 
-  if (!res.ok) {
-    let message = json.error || `API error ${res.status}: ${text.slice(0, 300)}`;
-    // Surface actionable metadata to the agent.
-    if (json.code === 'RATE_LIMITED' && json.retryAfter != null) {
-      message += ` Wait ${json.retryAfter} seconds before retrying.`;
-    }
-    if (json.buyUrl) {
-      message += ` Buy credits at ${json.buyUrl}`;
-    }
-    // Surface machine-readable error codes (e.g. NO_CREDITS, RATE_LIMITED) to the agent.
-    throw new Error(json.code ? `[${json.code}] ${message}` : message);
+/** The error an API answer stands for, with what an agent can act on. */
+function apiFailure(res: Response, text: string, json: any): Error {
+  let message = json.error || `API error ${res.status}: ${text.slice(0, 300)}`;
+  // Surface actionable metadata to the agent.
+  if (json.code === 'RATE_LIMITED' && json.retryAfter != null) {
+    message += ` Wait ${json.retryAfter} seconds before retrying.`;
   }
+  if (json.buyUrl) {
+    message += ` Buy credits at ${json.buyUrl}`;
+  }
+  // Surface machine-readable error codes (e.g. NO_CREDITS, RATE_LIMITED) to the agent.
+  return new Error(json.code ? `[${json.code}] ${message}` : message);
+}
 
+async function apiCall(
+  endpoint: string,
+  options: RequestInit = {},
+): Promise<any> {
+  const { res, text } = await apiRequest(endpoint, options);
+  const json = parseJsonBody(endpoint, res, text);
+  if (!res.ok) throw apiFailure(res, text, json);
   return json;
+}
+
+/** For the endpoints that answer in text (Markdown); errors still come as JSON. */
+async function apiText(
+  endpoint: string,
+  options: RequestInit = {},
+): Promise<string> {
+  const { res, text } = await apiRequest(endpoint, options);
+  if (!res.ok) throw apiFailure(res, text, parseJsonBody(endpoint, res, text));
+  return text;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -151,6 +187,45 @@ async function putToSignedUrl(
     const body = await res.text().catch(() => '');
     throw new Error(`Uploading ${label} to storage failed (HTTP ${res.status}): ${body.slice(0, 200)}`);
   }
+}
+
+/**
+ * compare_documents used to return the whole REST response, including the
+ * visual manifest with up to four signed URLs per page: hundreds of KB of
+ * tokens on long documents, all of it retrievable later with get_comparison.
+ * Return the decision-relevant part and point at the cheaper follow-up tools.
+ */
+function summarizeCompareResult(result: any): string {
+  const visual = result?.visual ?? {};
+  const manifest = visual.manifest;
+  const status: string = result?.status ?? 'unknown';
+  const out: Record<string, unknown> = {
+    id: result?.id ?? null,
+    status,
+    url: result?.url ?? null,
+    comparisonMode: result?.comparisonMode ?? null,
+    summary: result?.summary ?? null,
+    visual: {
+      status: visual.status ?? result?.visualStatus ?? 'unknown',
+      totalChanges: manifest?.totalChanges ?? null,
+      changedPageCount: manifest?.changedPageCount ?? null,
+      pageCount: Array.isArray(manifest?.pages) ? manifest.pages.length : null,
+    },
+    creditsRemaining: result?.creditsRemaining ?? null,
+    freeComparisonRemaining: result?.freeComparisonRemaining ?? null,
+  };
+  if (result?.idempotentReplay) out.idempotentReplay = true;
+  if (result?.message) out.message = result.message;
+  out.next =
+    status === 'ready'
+      ? [
+          'get_changes: the numbered list of what changed, ready to tell a person (start here)',
+          'get_text_diff: every changed block of text, when the exact wording of whole blocks matters',
+          'get_comparison: full response contract including page image URLs',
+          'export_comparison_pdf: downloadable report',
+        ]
+      : ['get_comparison: poll with this id until status is ready'];
+  return JSON.stringify(out, null, 2);
 }
 
 async function compareDocuments(args: {
@@ -217,7 +292,7 @@ async function compareDocuments(args: {
     body: form,
   });
 
-  return JSON.stringify(result, null, 2);
+  return summarizeCompareResult(result);
 }
 
 async function compareViaSignedUploads(args: {
@@ -270,7 +345,7 @@ async function compareViaSignedUploads(args: {
     }),
   });
 
-  return JSON.stringify(result, null, 2);
+  return summarizeCompareResult(result);
 }
 
 async function getBalance(): Promise<string> {
@@ -378,6 +453,26 @@ const SALIENCE_RANK: Record<string, number> = {
   visible: 2,
   structural: 3,
 };
+
+async function getChanges(args: {
+  comparison_id: string;
+  format?: string;
+  from?: number;
+  limit?: number;
+  min_prominence?: string;
+}): Promise<string> {
+  const { comparison_id, format = 'markdown', from, limit = 100, min_prominence } = args;
+  const asJson = format === 'json';
+
+  const params = new URLSearchParams({ format: asJson ? 'json' : 'markdown', limit: String(limit) });
+  if (from !== undefined) params.set('from', String(from));
+  if (min_prominence) params.set('min_prominence', min_prominence);
+  const endpoint = `/api/v1/comparisons/${encodeURIComponent(comparison_id)}/changes?${params.toString()}`;
+
+  // Compact on purpose: this list is read by a model, and indentation is tokens.
+  if (asJson) return JSON.stringify(await apiCall(endpoint));
+  return apiText(endpoint, { headers: { Accept: 'text/markdown' } });
+}
 
 async function summarizeVisualDiff(args: {
   comparison_id: string;
@@ -564,7 +659,7 @@ async function getTextDiff(args: {
 // ---------------------------------------------------------------------------
 
 const server = new Server(
-  { name: 'differino', version: '0.5.0' },
+  { name: 'differino', version: SERVER_VERSION },
   { capabilities: { tools: {} } },
 );
 
@@ -574,7 +669,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       name: 'compare_documents',
       description:
         'Compare two documents (PDF, DOCX, or TXT) and see the differences. ' +
-        'Reads files from local disk, uploads them to Differino, and returns a text diff summary. Files up to 45 MB each are supported: large files are uploaded automatically via signed upload URLs. Use comparison_mode="visual" for the full document-review manifest with page images, red/green change regions, stable groupId values, and salience metadata; use comparison_mode="text" for faster text-only comparison. ' +
+        'Reads files from local disk, uploads them to Differino, and returns a compact result: comparison id and URL, summary counters (added/removed/modified), visual.status with totalChanges and changedPageCount, and the remaining balance. It does NOT include the changes themselves; call get_changes next for the numbered list of what changed, or get_comparison for the full contract with page image URLs. Files up to 45 MB each are supported: large files are uploaded automatically via signed upload URLs. Use comparison_mode="visual" for the full document-review pipeline (page renders, red/green regions, groupId, salience); use comparison_mode="text" for faster text-only comparison. ' +
         'If the response has status="processing", the comparison is still running: poll get_comparison with the returned id until status="ready". Consumes the free comparison or 1 credit; the response includes creditsRemaining and freeComparisonRemaining.',
       inputSchema: {
         type: 'object' as const,
@@ -640,7 +735,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       description:
         'Export a finished comparison as a PDF report and return a temporary download URL (valid for about 5 minutes). ' +
         'With wait=true (default) it polls the export job every 2 seconds for up to 3 minutes and returns { jobId, status: "completed", downloadUrl }. With wait=false it returns { jobId, status } immediately; call again later or poll the REST endpoint to fetch the URL. ' +
-        'The comparison must have status="ready". Free workspaces get a watermarked PDF; workspaces with credits export without watermark. Does not consume credits.',
+        'The comparison must have status="ready". The PDF carries no watermark. Does not consume credits.',
       inputSchema: {
         type: 'object' as const,
         properties: {
@@ -669,9 +764,47 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: 'get_changes',
+      description:
+        'The changes of a finished comparison as one numbered list, written to be told to a person or handed to another agent. Use it after compare_documents whenever you need to know or report what changed: it works for visual and text comparisons alike and is the cheapest complete answer. ' +
+        'Each change has its number (the one the Differino screen shows, so "change 7" means the same to a person looking at the comparison), what happened (modified, added, removed, moved), what it is (text, paragraph, table cell, table row, image, formatting), the page, and enough context to tell it without the document in front: the whole paragraph with the removed words struck and the added ones in bold, the row label and column name of a table cell, the values of an added or removed row. ' +
+        'format="markdown" (default) is about a third of the size of format="json"; ask for json when you need to process the list in code (each change then carries a url that opens the comparison on that change). Long lists come in parts: when the answer says more changes follow, call again with from set to the number it gives. min_prominence="subtle" leaves out repeated headers and footers (visual comparisons only). Requires status="ready". Does not consume credits.',
+      inputSchema: {
+        type: 'object' as const,
+        properties: {
+          comparison_id: {
+            type: 'string',
+            description: 'The comparison UUID',
+          },
+          format: {
+            type: 'string',
+            enum: ['markdown', 'json'],
+            description: 'markdown to read or relay the changes, json to process them',
+            default: 'markdown',
+          },
+          from: {
+            type: 'number',
+            description: 'First change number to list (to continue a long list)',
+            default: 1,
+          },
+          limit: {
+            type: 'number',
+            description: 'Maximum number of changes to list (1-1000)',
+            default: 100,
+          },
+          min_prominence: {
+            type: 'string',
+            enum: ['technical', 'subtle', 'visible', 'structural'],
+            description: 'Only list changes at or above this prominence; order is technical < subtle < visible < structural',
+          },
+        },
+        required: ['comparison_id'],
+      },
+    },
+    {
       name: 'summarize_visual_diff',
       description:
-        'Compact page-by-page summary of the visual diff of a finished visual comparison: one entry per change group (fragments sharing a groupId are deduplicated), with type, title, salience, and optional text snippets. No image URLs and no pixel coordinates, so it is the cheapest way for an agent to reason about what changed and where. ' +
+        'Older, page-by-page view of a visual diff; prefer get_changes, which numbers the changes like the screen and gives their context. Compact page-by-page summary of the visual diff of a finished visual comparison: one entry per change group (fragments sharing a groupId are deduplicated), with type, title, salience, and optional text snippets. No image URLs and no pixel coordinates, so it is the cheapest way for an agent to reason about what changed and where. ' +
         'Use min_salience to hide low-prominence changes; prominence order is technical < subtle < visible < structural. Requires visual.status="ready"; for text-mode comparisons use get_text_diff instead. Does not consume credits.',
       inputSchema: {
         type: 'object' as const,
@@ -757,6 +890,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         break;
       case 'export_comparison_pdf':
         result = await exportComparisonPdf(args as any);
+        break;
+      case 'get_changes':
+        result = await getChanges(args as any);
         break;
       case 'summarize_visual_diff':
         result = await summarizeVisualDiff(args as any);

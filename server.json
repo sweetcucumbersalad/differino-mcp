@@ -3,12 +3,12 @@
   "name": "io.github.sweetcucumbersalad/differino-mcp",
   "description": "Compare PDF, DOCX, and TXT documents from any AI agent: diff, change summary, and PDF export.",
   "websiteUrl": "https://www.differino.com/mcp",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "differino-mcp",
-      "version": "0.5.1",
+      "version": "0.6.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

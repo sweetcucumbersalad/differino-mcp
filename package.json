@@ -1,6 +1,6 @@
 {
   "name": "differino-mcp",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "MCP server for Differino: compare PDF, DOCX, and TXT documents from any AI agent",
   "packageManager": "pnpm@9.0.0",
   "main": "dist/index.js",
@@ -9,14 +9,15 @@
   },
   "scripts": {
     "build": "tsc",
+    "prepublishOnly": "pnpm build",
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0"
+    "@modelcontextprotocol/sdk": "^1.32.2"
   },
   "devDependencies": {
-    "typescript": "^5.3.0",
-    "@types/node": "^20.0.0"
+    "@types/node": "^26.6.11",
+    "typescript": "^5.3.0"
   },
   "files": [
     "dist",
