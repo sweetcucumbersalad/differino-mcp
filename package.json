@@ -1,7 +1,7 @@
 {
   "name": "differino-mcp",
-  "version": "0.6.0",
-  "description": "MCP server for Differino: compare PDF, DOCX, and TXT documents from any AI agent",
+  "version": "0.6.1",
+  "description": "Give your agent expert eyes for documents: it compares two PDF, Word or text files and reads every change as a numbered list. MCP server for Differino.",
   "packageManager": "pnpm@9.0.0",
   "main": "dist/index.js",
   "bin": {

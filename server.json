@@ -1,14 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.sweetcucumbersalad/differino-mcp",
-  "description": "Compare PDF, DOCX, and TXT documents from any AI agent: diff, change summary, and PDF export.",
+  "description": "Give your agent expert eyes for documents: compare two PDF, Word or text files, change by change.",
   "websiteUrl": "https://www.differino.com/mcp",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "differino-mcp",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

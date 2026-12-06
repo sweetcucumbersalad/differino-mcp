@@ -19,7 +19,7 @@ const BASE_URL = process.env.DIFFERINO_URL || 'https://www.differino.com';
 // The version announced to MCP clients is the one in package.json, so a
 // release only has to bump one place. The literal is a fallback for unusual
 // installs where the file is not next to dist/.
-const FALLBACK_VERSION = '0.6.0';
+const FALLBACK_VERSION = '0.6.1';
 function readPackageVersion(): string {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));

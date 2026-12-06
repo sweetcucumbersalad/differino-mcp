@@ -1,6 +1,8 @@
 # differino-mcp
 
-MCP (Model Context Protocol) server for [Differino](https://www.differino.com) -- compare PDF, DOCX, and TXT documents from any AI agent.
+Give your agent expert eyes for documents. With [Differino](https://www.differino.com), your agent compares two PDF, Word (DOCX) or text files and reads every change as a numbered list: what changed, on which page, with the text before and after. In visual mode, which is the default, the comparison looks at the rendered pages, so it also catches changes in tables, images and formatting. Scanned pages are read with OCR (English and Spanish).
+
+It is an MCP (Model Context Protocol) server: it works with Claude, Cursor and any other MCP client.
 
 ## Setup
 
