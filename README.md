@@ -58,6 +58,8 @@ pnpm --dir mcp build
 
 ## Tools
 
+Six of the eight tools only read, and say so to your client (`readOnlyHint`). The other two add to your workspace, `compare_documents` a comparison and `export_comparison_pdf` a PDF. None of them deletes or replaces anything, and `compare_documents` is the one that sends files from your machine.
+
 ### compare_documents
 
 Compare two local files and get a compact result. This is the only tool that consumes a comparison (your free comparison or 1 credit).
@@ -75,24 +77,11 @@ The tool uploads both files, waits for extraction and comparison, and returns:
 - `creditsRemaining` and `freeComparisonRemaining`
 - `next`: the tools to call for details
 
-It deliberately does NOT include the changes themselves or the page-by-page manifest (hundreds of KB of image URLs on long documents). Call `get_changes` for the numbered list of what changed, or `get_comparison` for the full contract with signed page image URLs. If the server is still working when the internal wait expires, the response has `status: "processing"`; poll `get_comparison` with the returned `id` until `status` is `ready`.
+It deliberately does NOT include the changes themselves or the page-by-page manifest (hundreds of KB of image URLs on long documents). Call `get_changes` for the numbered list of what changed. If the server is still working when the internal wait expires, the response has `status: "processing"`; poll `get_comparison` with the returned `id` until `status` is `ready` or `failed`.
 
 Files up to 45 MB each are supported. Small pairs (up to ~4 MB combined) go through the multipart endpoint; larger files are uploaded automatically via signed upload URLs (`POST /api/v1/uploads` -> direct PUT to storage -> `POST /api/v1/uploads/complete` -> compare by version ids). This is transparent: you always just call `compare_documents`.
 
-`get_comparison` responses include the full visual artifact contract when available:
-
-- `comparisonMode`: `visual` or `text`
-- `visual.status`: `ready`, `pending`, `missing`, or `disabled`
-- `visual.manifest`: the document-review contract when `visual.status` is `ready`
-  - `pages[]`: side-by-side page pairs with image URLs and dimensions
-  - `pages[].regions[]`: red/green-ready change regions with `leftBox`, `rightBox`, snippets, change type, salience metadata, and a stable `groupId`
-  - `regions[].groupId`: shared identity for paired change fragments, including changes that cross page boundaries
-  - `regions[].salience`: `subtle`, `visible`, `structural`, or `technical`, plus `salienceReason` when available
-  - `totalChanges` and `changedPageCount`: summary fields for compact controls and optional review navigation; paired fragments with the same `groupId` count as one change
-- `visual.diffUrl`: signed URL for the visual diff JSON when available
-- `visualManifest` (top level): deprecated duplicate of `visual.manifest`, kept for older integrations and removed in a future version
-
-Agents should treat `visual.manifest` as the primary surface for professional document review: render the two documents continuously, draw exact inline highlights when coordinates are present, use `groupId` for selection and synchronized scrolling, and derive center-gutter/minimap markers from the region coordinates. If `visual.status` is not `ready`, agents should use the text diff summary and comparison URL instead of assuming there are no visual changes.
+Some clients give up on a tool after a minute, and the agent asks again. While the first comparison is still running, or if its answer arrived after the client had left (kept for 10 minutes), the same files in the same mode get that comparison instead of a second one, and nothing more is charged. Once an answer has been read, calling again compares again.
 
 Example:
 
@@ -109,10 +98,29 @@ Example:
 
 ### get_comparison
 
-Check the status and results of a comparison by its UUID. Returns the same visual artifact contract as `compare_documents`, with fresh signed URLs. Use it to poll comparisons that returned `status: "processing"`. Free (does not consume credits).
+The status of a comparison by its UUID, with its summary: file names, counters, `visual.status` with `totalChanges`, `changedPageCount` and `pageCount`, `error` when it failed, and `next`, the tools to call for details. Use it to poll comparisons that returned `status: "processing"`, until `status` is `ready` or `failed` (a failed comparison never becomes ready). Free (does not consume credits).
 
 **Parameters:**
 - `comparison_id` (required) -- The comparison UUID
+- `full` (optional) -- Return the whole contract instead of the summary (default: `false`). It is large, hundreds of KB on long documents, and only needed to draw the pages; what changed is in `get_changes`
+
+Up to version 0.6.1 this tool always returned the whole contract. If you read `visual.manifest` from it, pass `full: true`.
+
+With `full: true` the response is the one of `GET /api/v1/comparisons/{id}`, with the visual artifact contract when it is available:
+
+- `comparisonMode`: `visual` or `text`
+- `visual.status`: `ready`, `pending`, `missing`, or `disabled`
+- `visual.manifest`: the document-review contract when `visual.status` is `ready`
+  - `pages[]`: side-by-side page pairs with image URLs and dimensions
+  - `pages[].regions[]`: red/green-ready change regions with `leftBox`, `rightBox`, snippets, change type, salience metadata, and a stable `groupId`
+  - `regions[].groupId`: shared identity for paired change fragments, including changes that cross page boundaries
+  - `regions[].salience`: `subtle`, `visible`, `structural`, or `technical`, plus `salienceReason` when available
+  - `totalChanges` and `changedPageCount`: summary fields for compact controls and optional review navigation; paired fragments with the same `groupId` count as one change
+- `visual.diffUrl`: signed URL for the visual diff JSON when available
+
+The deprecated `visualManifest` of the REST response, a duplicate of `visual.manifest`, is left out here.
+
+To draw a professional document review, use `visual.manifest`: render the two documents continuously, draw exact inline highlights when coordinates are present, use `groupId` for selection and synchronized scrolling, and derive center-gutter/minimap markers from the region coordinates. If `visual.status` is not `ready`, agents should use the text diff summary and comparison URL instead of assuming there are no visual changes.
 
 ### list_comparisons
 
@@ -377,6 +385,8 @@ Steps 1-3 are free; only step 4 consumes the free comparison or a credit.
 
 The key is bound to the request it was first used with (file contents or version ids, `comparison_mode`, `accuracy_mode`). Sending the same key with different inputs returns `422 IDEMPOTENCY_KEY_REUSED` and the id of the earlier comparison; use a fresh key for a new comparison. Keys do not expire.
 
+A repeat sent while the first request is still being served gets that same comparison, with `status: "pending"` or `"processing"`: poll `GET /api/v1/comparisons/{id}`. If the request fails before its comparison could start (a file whose text cannot be extracted, for example), what it took is refunded and the key is released, so you can send the same request again with it. A comparison that fails later keeps its key.
+
 ### Rate limits
 
 All limits are per workspace. Exceeding a rate limit returns `429` with `code: "RATE_LIMITED"`, a `retryAfter` field (seconds), and a `Retry-After` header. `429 EXPORT_QUEUE_FULL` carries `retryAfter: 30` in the body.
@@ -412,13 +422,15 @@ Every error response carries a machine-readable `code`:
 | 404 | `NOT_FOUND` | Comparison or export job not found in your workspace |
 | 404 | `VERSION_NOT_FOUND` | Version not found in your workspace |
 | 404 | `RESULT_UNAVAILABLE` | `GET .../changes`: the stored result of the comparison could not be read (deleted or expired); compare the documents again |
-| 409 | `COMPARISON_NOT_READY` | `GET .../changes`: the comparison is still pending or processing; poll `GET /api/v1/comparisons/{id}` until `status` is `ready` |
-| 409 | `COMPARISON_FAILED` | `GET .../changes`: the comparison failed, so it has no changes to list |
+| 409 | `COMPARISON_NOT_READY` | `GET .../changes`: the comparison is still pending or processing; poll `GET /api/v1/comparisons/{id}` until `status` is `ready`. `POST .../export` answers the same code with 400 |
+| 409 | `COMPARISON_FAILED` | `GET .../changes`: the comparison failed, so it has no changes to list. `POST .../export` answers the same code with 400 |
 | 413 | `PAYLOAD_TOO_LARGE` | Multipart body exceeds ~4.5 MB total; use the signed-upload flow |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | Same `Idempotency-Key` with different files, versions, mode or accuracy; the response includes the earlier `comparisonId` |
 | 429 | `RATE_LIMITED` | Rate limit exceeded; retry after `retryAfter` seconds |
 | 429 | `EXPORT_QUEUE_FULL` | More than 5 export jobs pending/processing in your workspace; `retryAfter: 30` |
+| 429 | `PENDING_UPLOADS_LIMIT` | 10 uploads of your workspace are still unfinished; wait for them to be processed (abandoned ones are removed after 24 hours); `retryAfter: 600` |
 | 500 | `INTERNAL_ERROR` / `EXTRACTION_FAILED` / `COMPARISON_FAILED` | Server-side failure; metering consumed for a comparison that did not complete is refunded |
+| 503 | `INTERNAL_ERROR` | `POST /api/v1/uploads/complete` could not queue the version named in `versionId`; send that one again |
 | 504 | `EXTRACTION_TIMEOUT` | Text extraction did not finish within the request window; metering refunded |
 
 The MCP server prefixes the code to error messages (for example `[NO_CREDITS] No credits remaining...`) and appends `retryAfter` / `buyUrl` details when the API provides them.

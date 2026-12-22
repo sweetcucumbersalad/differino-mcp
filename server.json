@@ -3,12 +3,12 @@
   "name": "io.github.sweetcucumbersalad/differino-mcp",
   "description": "Give your agent expert eyes for documents: compare two PDF, Word or text files, change by change.",
   "websiteUrl": "https://www.differino.com/mcp",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "differino-mcp",
-      "version": "0.6.1",
+      "version": "0.6.2",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
